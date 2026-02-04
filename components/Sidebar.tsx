@@ -1,15 +1,16 @@
 import React from 'react';
-import { LayoutDashboard, Settings, ShoppingBag, LogOut } from 'lucide-react';
+import { LayoutDashboard, Settings, ShoppingBag, LogOut, Images } from 'lucide-react';
 
 interface SidebarProps {
-  currentView: 'dashboard' | 'settings';
-  onChangeView: (view: 'dashboard' | 'settings') => void;
+  currentView: 'dashboard' | 'settings' | 'product_library';
+  onChangeView: (view: 'dashboard' | 'settings' | 'product_library') => void;
   onLogout: () => void;
 }
 
 const Sidebar: React.FC<SidebarProps> = ({ currentView, onChangeView, onLogout }) => {
   const menuItems = [
     { id: 'dashboard', label: '数据概览', icon: LayoutDashboard },
+    { id: 'product_library', label: '产品图库', icon: Images },
     { id: 'settings', label: '系统设置', icon: Settings },
   ];
 
@@ -31,7 +32,7 @@ const Sidebar: React.FC<SidebarProps> = ({ currentView, onChangeView, onLogout }
           return (
             <button
               key={item.id}
-              onClick={() => onChangeView(item.id as 'dashboard' | 'settings')}
+              onClick={() => onChangeView(item.id as any)}
               className={`w-full flex items-center gap-3 px-4 py-3 rounded-lg text-sm font-medium transition-all duration-200 ${
                 isActive
                   ? 'bg-blue-50 text-blue-700 shadow-sm'

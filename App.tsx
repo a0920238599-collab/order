@@ -4,15 +4,19 @@ import { fetchOrders } from './services/ozonService';
 import Sidebar from './components/Sidebar';
 import Dashboard from './components/Dashboard';
 import Settings from './components/Settings';
+import ProductLibrary from './components/ProductLibrary';
 import { Menu } from 'lucide-react';
 
 const App: React.FC = () => {
   const [credentials, setCredentials] = useState<OzonCredentials | null>(null);
-  const [currentView, setCurrentView] = useState<'dashboard' | 'settings'>('dashboard');
+  const [currentView, setCurrentView] = useState<'dashboard' | 'settings' | 'product_library'>('dashboard');
   const [orders, setOrders] = useState<OzonPosting[]>([]);
   const [loading, setLoading] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-
+  
+  // Custom Product Images (SKU -> URL)
+  const [customImages, setCustomImages] = useState<Record<string, string>>({});
+  
   // Initial load checks localStorage
   useEffect(() => {
     const savedCreds = localStorage.getItem('ozon_creds');
@@ -20,6 +24,11 @@ const App: React.FC = () => {
       setCredentials(JSON.parse(savedCreds));
     } else {
       setCurrentView('settings');
+    }
+
+    const savedImages = localStorage.getItem('ozon_product_library');
+    if (savedImages) {
+        setCustomImages(JSON.parse(savedImages));
     }
   }, []);
 
@@ -48,6 +57,11 @@ const App: React.FC = () => {
     setCurrentView('dashboard');
   };
 
+  const handleSaveLibrary = (newImages: Record<string, string>) => {
+      setCustomImages(newImages);
+      localStorage.setItem('ozon_product_library', JSON.stringify(newImages));
+  };
+
   const handleLogout = () => {
     localStorage.removeItem('ozon_creds');
     setCredentials(null);
@@ -55,11 +69,23 @@ const App: React.FC = () => {
     setCurrentView('settings');
   };
 
-  // If no credentials and trying to view dashboard, force settings
-  if (!credentials && currentView === 'dashboard') {
-     // Intentionally just render the settings view wrapper or logic here
-     // But strictly, we can just switch the render output below
-  }
+  const getViewTitle = () => {
+      switch(currentView) {
+          case 'dashboard': return '销售概览';
+          case 'product_library': return '产品图库';
+          case 'settings': return '配置中心';
+          default: return '';
+      }
+  };
+
+  const getViewDesc = () => {
+      switch(currentView) {
+          case 'dashboard': return '欢迎回来，今日数据已更新';
+          case 'product_library': return '管理本地产品图片映射，优化订单显示';
+          case 'settings': return '管理您的 API 密钥和通知设置';
+          default: return '';
+      }
+  };
 
   return (
     <div className="min-h-screen bg-slate-50 flex">
@@ -89,14 +115,14 @@ const App: React.FC = () => {
         {/* Dynamic Header based on View */}
         <header className="mb-8">
             <h1 className="text-2xl md:text-3xl font-bold text-slate-800">
-                {currentView === 'dashboard' ? '销售概览' : '配置中心'}
+                {getViewTitle()}
             </h1>
             <p className="text-slate-500 mt-1">
-                {currentView === 'dashboard' ? `欢迎回来，今日数据已更新` : '管理您的 API 密钥和通知设置'}
+                {getViewDesc()}
             </p>
         </header>
 
-        {!credentials && currentView === 'dashboard' ? (
+        {currentView === 'dashboard' && !credentials ? (
            <div className="flex flex-col items-center justify-center py-20 bg-white rounded-xl shadow-sm border border-slate-200">
              <h2 className="text-xl font-semibold text-slate-800 mb-2">尚未配置 API</h2>
              <p className="text-slate-500 mb-6">请先配置 Ozon Client ID 和 API Key 以查看数据。</p>
@@ -108,14 +134,11 @@ const App: React.FC = () => {
              </button>
            </div>
         ) : (
-            currentView === 'dashboard' ? (
-                <Dashboard orders={orders} loading={loading} />
-            ) : (
-                <Settings 
-                    onSave={handleSaveSettings} 
-                    initialCreds={credentials || { clientId: '', apiKey: '' }} 
-                />
-            )
+            <>
+                {currentView === 'dashboard' && <Dashboard orders={orders} loading={loading} customImages={customImages} />}
+                {currentView === 'product_library' && <ProductLibrary customImages={customImages} onSave={handleSaveLibrary} />}
+                {currentView === 'settings' && <Settings onSave={handleSaveSettings} initialCreds={credentials || { clientId: '', apiKey: '' }} />}
+            </>
         )}
       </main>
     </div>

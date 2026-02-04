@@ -1,12 +1,13 @@
 import React, { useMemo, useState, useEffect, useRef } from 'react';
 import { OzonPosting, OzonCredentials } from '../types';
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, TooltipProps } from 'recharts';
-import { Package, TrendingUp, DollarSign, Loader2, Box, Printer, Layers, CheckCircle, Search, Filter, X, Eye, FileText, ClipboardList, CheckSquare, Image as ImageIcon } from 'lucide-react';
+import { Package, TrendingUp, DollarSign, Loader2, Box, Printer, Layers, CheckCircle, Search, Filter, X, Eye, FileText, ClipboardList, CheckSquare, Image as ImageIcon, Download, AlertTriangle, Tag } from 'lucide-react';
 import { fetchPackageLabel } from '../services/ozonService';
 
 interface DashboardProps {
   orders: OzonPosting[];
   loading: boolean;
+  customImages: Record<string, string>;
 }
 
 const CustomTooltip = ({ active, payload, label }: TooltipProps<number, string>) => {
@@ -23,7 +24,7 @@ const CustomTooltip = ({ active, payload, label }: TooltipProps<number, string>)
   return null;
 };
 
-const Dashboard: React.FC<DashboardProps> = ({ orders, loading }) => {
+const Dashboard: React.FC<DashboardProps> = ({ orders, loading, customImages }) => {
   const [selectedOrders, setSelectedOrders] = useState<Set<string>>(new Set());
   const [downloading, setDownloading] = useState(false);
   const [viewMode, setViewMode] = useState<'list' | 'smart_group'>('list');
@@ -38,6 +39,7 @@ const Dashboard: React.FC<DashboardProps> = ({ orders, loading }) => {
   const [searchQuery, setSearchQuery] = useState('');
 
   const [previewBlobUrl, setPreviewBlobUrl] = useState<string | null>(null);
+  const [enlargedImage, setEnlargedImage] = useState<{url: string, title: string} | null>(null);
   const printFrameRef = useRef<HTMLIFrameElement>(null);
 
   // Status Persistence: Packed
@@ -60,14 +62,12 @@ const Dashboard: React.FC<DashboardProps> = ({ orders, loading }) => {
     localStorage.setItem('ozon_processed_orders', JSON.stringify(Array.from(processedOrderIds)));
   }, [processedOrderIds]);
 
-  // Auto-pack logic: delivered/delivering -> packed
+  // Auto-pack logic
   useEffect(() => {
     if (orders.length === 0) return;
-
     setPackedOrderIds(prev => {
         const next = new Set(prev);
         let changed = false;
-
         orders.forEach(order => {
             const status = order.status.toLowerCase();
             if (['delivering', 'delivered', 'cancelled'].includes(status)) {
@@ -77,7 +77,6 @@ const Dashboard: React.FC<DashboardProps> = ({ orders, loading }) => {
                 }
             }
         });
-
         return changed ? next : prev;
     });
   }, [orders]);
@@ -87,39 +86,40 @@ const Dashboard: React.FC<DashboardProps> = ({ orders, loading }) => {
       return saved ? JSON.parse(saved) : null;
   };
 
+  // Helper to get image URL (Custom > API)
+  const getProductImage = (sku: number | string, apiImage?: string) => {
+      const skuStr = sku.toString();
+      return customImages[skuStr] || apiImage;
+  };
+
   // ---------------- Filtering Logic ----------------
   const filteredOrders = useMemo(() => {
     return orders.filter(order => {
-        // 1. Filter by Status (Packed/Unpacked)
         const isPacked = packedOrderIds.has(order.posting_number);
         if (filterStatus === 'packed' && !isPacked) return false;
         if (filterStatus === 'unpacked' && isPacked) return false;
 
-        // 2. Filter by Internal Processing (Only applies to 'unpacked' view typically, but logic is safe)
         if (filterStatus === 'unpacked') {
             const isProcessed = processedOrderIds.has(order.posting_number);
             if (processedFilter === 'processed' && !isProcessed) return false;
             if (processedFilter === 'unprocessed' && isProcessed) return false;
         }
 
-        // 3. Filter by Search Query (Order #, SKU, Offer ID, Product Name)
         if (searchQuery.trim()) {
             const q = searchQuery.toLowerCase().trim();
             const matchOrder = order.posting_number.toLowerCase().includes(q);
             const matchProduct = order.products.some(p => 
                 p.sku.toString().includes(q) || 
-                p.offer_id.toLowerCase().includes(q) ||
+                p.offer_id.toLowerCase().includes(q) || 
                 p.name.toLowerCase().includes(q)
             );
-            
             if (!matchOrder && !matchProduct) return false;
         }
-
         return true;
     });
   }, [orders, packedOrderIds, processedOrderIds, filterStatus, processedFilter, searchQuery]);
 
-  // Stats calculation (based on ALL orders, not filtered)
+  // Stats calculation
   const stats = useMemo(() => {
     const totalOrders = orders.length;
     const totalRevenue = orders.reduce((acc, order) => {
@@ -132,10 +132,7 @@ const Dashboard: React.FC<DashboardProps> = ({ orders, loading }) => {
       const date = order.in_process_at.split('T')[0];
       const orderTotal = order.financial_data?.products.reduce((sum, p) => sum + p.price, 0) || 
                          order.products.reduce((sum, p) => sum + parseFloat(p.price), 0);
-      
-      if (!acc[date]) {
-        acc[date] = 0;
-      }
+      if (!acc[date]) acc[date] = 0;
       acc[date] += orderTotal;
       return acc;
     }, {} as Record<string, number>);
@@ -146,23 +143,16 @@ const Dashboard: React.FC<DashboardProps> = ({ orders, loading }) => {
         d.setDate(d.getDate() - i);
         const dateStr = d.toISOString().split('T')[0];
         const monthDay = dateStr.substring(5);
-        
-        chartData.push({
-            date: monthDay,
-            amount: salesByDate[dateStr] || 0
-        });
+        chartData.push({ date: monthDay, amount: salesByDate[dateStr] || 0 });
     }
-
     return { totalOrders, totalRevenue, chartData };
   }, [orders]);
 
-  // Smart Groups (Only Unpacked)
+  // Smart Groups
   const smartGroups = useMemo(() => {
       const groups: Record<string, { product: any, orders: OzonPosting[] }> = {};
-      
       orders.forEach(order => {
           const isPacked = packedOrderIds.has(order.posting_number);
-          // Apply search filter to smart groups too
           let matchesSearch = true;
           if (searchQuery.trim()) {
              const q = searchQuery.toLowerCase().trim();
@@ -178,40 +168,73 @@ const Dashboard: React.FC<DashboardProps> = ({ orders, loading }) => {
               groups[key].orders.push(order);
           }
       });
-
       return Object.values(groups).sort((a, b) => b.orders.length - a.orders.length);
   }, [orders, packedOrderIds, searchQuery]);
 
   const toggleSelectAll = () => {
-      if (selectedOrders.size === filteredOrders.length) {
-          setSelectedOrders(new Set());
-      } else {
-          setSelectedOrders(new Set(filteredOrders.map(o => o.posting_number)));
-      }
+      if (selectedOrders.size === filteredOrders.length) setSelectedOrders(new Set());
+      else setSelectedOrders(new Set(filteredOrders.map(o => o.posting_number)));
   };
 
   const toggleSelect = (id: string) => {
       const newSelected = new Set(selectedOrders);
-      if (newSelected.has(id)) {
-          newSelected.delete(id);
-      } else {
-          newSelected.add(id);
-      }
+      if (newSelected.has(id)) newSelected.delete(id);
+      else newSelected.add(id);
       setSelectedOrders(newSelected);
   };
 
-  const handlePrintLabels = async (ids: string[]) => {
+  // Generic Download Helper
+  const triggerDownload = (blobUrl: string, filename: string) => {
+      const link = document.createElement('a');
+      link.href = blobUrl;
+      link.setAttribute('download', filename);
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+  };
+
+  const handleFetchLabels = async (ids: string[], mode: 'print' | 'download') => {
       const creds = getCredentials();
       if (!creds || ids.length === 0) return;
 
+      const validStatus = ['awaiting_deliver', 'delivering', 'delivered'];
+      
+      const readyIds: string[] = [];
+      const notReadyIds: string[] = [];
+
+      ids.forEach(id => {
+          const order = orders.find(o => o.posting_number === id);
+          if (order && validStatus.includes(order.status.toLowerCase())) {
+              readyIds.push(id);
+          } else {
+              notReadyIds.push(id);
+          }
+      });
+
+      if (readyIds.length === 0) {
+          alert("❌ 无法获取面单\n\n您选中的订单均未处于“待发货(awaiting_deliver)”或“运输中”状态。\n\n请注意：本地标记“已打包”不会改变Ozon后台状态。您必须先在Ozon后台完成发货，才能下载面单。");
+          return;
+      }
+
+      if (notReadyIds.length > 0) {
+          const proceed = window.confirm(`⚠️ 部分订单状态不符\n\n其中 ${notReadyIds.length} 个订单尚未在Ozon后台发货，无法生成面单。\n\n是否继续下载其余 ${readyIds.length} 个符合条件的订单？`);
+          if (!proceed) return;
+      }
+
       setDownloading(true);
       try {
-          const blob = await fetchPackageLabel(creds, ids);
+          const blob = await fetchPackageLabel(creds, readyIds);
           const url = window.URL.createObjectURL(blob);
-          setPreviewBlobUrl(url);
-      } catch (e) {
+          
+          if (mode === 'print') {
+             setPreviewBlobUrl(url);
+          } else {
+             triggerDownload(url, `Ozon_Labels_${new Date().toISOString().slice(0,10)}.pdf`);
+             setTimeout(() => window.URL.revokeObjectURL(url), 1000);
+          }
+      } catch (e: any) {
           console.error("Fetch labels failed", e);
-          alert("面单获取失败，请检查网络或API配置");
+          alert(`面单获取失败: ${e.message || "请检查网络、API配置或CORS限制"}`);
       } finally {
           setDownloading(false);
       }
@@ -219,6 +242,7 @@ const Dashboard: React.FC<DashboardProps> = ({ orders, loading }) => {
 
   const performActualPrint = () => {
       if (printFrameRef.current) {
+          printFrameRef.current.contentWindow?.focus();
           printFrameRef.current.contentWindow?.print();
       }
   };
@@ -242,40 +266,48 @@ const Dashboard: React.FC<DashboardProps> = ({ orders, loading }) => {
       setProcessedOrderIds(newProcessed);
   };
 
+  // Export Function (Reverted to standard columns)
   const handleExport = (idsToExport: string[]) => {
       if (idsToExport.length === 0) return;
-
-      const items = orders.filter(o => idsToExport.includes(o.posting_number));
       
-      const headers = [
-          '订单号', 'Ozon状态', '打包状态', '处理进度',
-          '商品名称 (含规格)', '货号 (Offer ID)', 'SKU', '数量', '金额'
-      ];
+      const items = orders.filter(o => idsToExport.includes(o.posting_number));
+      // Removed Color/Size columns
+      const headers = ['订单号', 'Ozon状态', '打包状态', '处理进度', '商品名称', '货号(Offer ID)', 'SKU', '数量', '单价', '总价'];
+      
+      const rows: string[] = [];
 
-      const rows = items.map(o => {
+      items.forEach(o => {
           const isPacked = packedOrderIds.has(o.posting_number) ? '已打包' : '未打包';
           const isProcessed = processedOrderIds.has(o.posting_number) ? '已处理' : '未处理';
-          const name = o.products.map(p => p.name).join('; ');
-          const offerId = o.products.map(p => p.offer_id).join('; ');
-          const sku = o.products.map(p => p.sku).join('; ');
-          const qty = o.products.map(p => p.quantity).join('; ');
-          const price = o.products.reduce((acc, p) => acc + parseFloat(p.price), 0).toFixed(2);
-
-          return [
-              o.posting_number, o.status, isPacked, isProcessed,
-              `"${name.replace(/"/g, '""')}"`, offerId, sku, qty, price
-          ].join(',');
+          
+          o.products.forEach(p => {
+              const name = `"${p.name.replace(/"/g, '""')}"`; // Escape CSV
+              const offerId = `"${p.offer_id.replace(/"/g, '""')}"`;
+              const sku = p.sku;
+              const qty = p.quantity;
+              const unitPrice = parseFloat(p.price);
+              const totalPrice = (unitPrice * qty).toFixed(2);
+              
+              rows.push([
+                  o.posting_number, 
+                  o.status, 
+                  isPacked, 
+                  isProcessed, 
+                  name,
+                  offerId, 
+                  sku, 
+                  qty, 
+                  unitPrice.toFixed(2),
+                  totalPrice
+              ].join(','));
+          });
       });
 
       const csvContent = "\uFEFF" + [headers.join(','), ...rows].join('\n');
       const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
       const url = URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = url;
-      link.setAttribute('download', `Ozon订单导出_${new Date().toISOString().slice(0,10)}.csv`);
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
+      triggerDownload(url, `Ozon订单导出(分产品)_${new Date().toISOString().slice(0,10)}.csv`);
+      setTimeout(() => window.URL.revokeObjectURL(url), 1000);
   };
 
   if (loading) {
@@ -365,16 +397,20 @@ const Dashboard: React.FC<DashboardProps> = ({ orders, loading }) => {
                 </div>
              </div>
              
-             {/* Action Buttons (Bulk Ops) - Only show in List mode for now */}
+             {/* Action Buttons (Bulk Ops) */}
              {viewMode === 'list' && (
                  <div className="flex items-center gap-2 pt-2 border-t border-slate-50 overflow-x-auto pb-1">
                     <button onClick={() => handleExport(Array.from(selectedOrders))} disabled={selectedOrders.size === 0} className="shrink-0 flex items-center justify-center gap-2 text-xs bg-white text-slate-700 border border-slate-300 px-3 py-1.5 rounded-lg hover:bg-slate-50 disabled:opacity-50 font-medium transition-colors">
-                        <FileText size={14} /> 导出详情
+                        <FileText size={14} /> 导出详情(含产品明细)
                     </button>
                     <button onClick={() => togglePackedStatus(Array.from(selectedOrders), true)} disabled={selectedOrders.size === 0} className="shrink-0 flex items-center justify-center gap-2 text-xs bg-green-50 text-green-700 border border-green-200 px-3 py-1.5 rounded-lg hover:bg-green-100 disabled:opacity-50 font-medium transition-colors">
                         <CheckCircle size={14} /> 批量设为已打包
                     </button>
-                    <button onClick={() => handlePrintLabels(Array.from(selectedOrders))} disabled={selectedOrders.size === 0 || downloading} className="shrink-0 flex items-center justify-center gap-2 text-xs bg-blue-600 text-white px-3 py-1.5 rounded-lg hover:bg-blue-700 disabled:opacity-50 font-medium shadow-sm transition-colors">
+                    <button onClick={() => handleFetchLabels(Array.from(selectedOrders), 'download')} disabled={selectedOrders.size === 0 || downloading} className="shrink-0 flex items-center justify-center gap-2 text-xs bg-white text-slate-700 border border-slate-300 px-3 py-1.5 rounded-lg hover:bg-slate-50 disabled:opacity-50 font-medium transition-colors">
+                         {downloading ? <Loader2 size={14} className="animate-spin"/> : <Download size={14} />}
+                        下载选中面单
+                    </button>
+                    <button onClick={() => handleFetchLabels(Array.from(selectedOrders), 'print')} disabled={selectedOrders.size === 0 || downloading} className="shrink-0 flex items-center justify-center gap-2 text-xs bg-blue-600 text-white px-3 py-1.5 rounded-lg hover:bg-blue-700 disabled:opacity-50 font-medium shadow-sm transition-colors">
                         {downloading ? <Loader2 size={14} className="animate-spin"/> : <Printer size={14} />}
                         打印选中面单
                     </button>
@@ -392,7 +428,7 @@ const Dashboard: React.FC<DashboardProps> = ({ orders, loading }) => {
                     <th className="px-6 py-3 w-28">打包状态</th>
                     {filterStatus === 'unpacked' && <th className="px-6 py-3 w-28">内部处理</th>}
                     <th className="px-6 py-3">订单号</th>
-                    <th className="px-6 py-3 w-[450px]">商品信息 (名称/规格/货号/SKU)</th>
+                    <th className="px-6 py-3 w-[450px]">商品信息 (SKU / 货号)</th>
                     <th className="px-6 py-3">金额 (¥)</th>
                     <th className="px-6 py-3 text-right">操作</th>
                 </tr>
@@ -435,37 +471,55 @@ const Dashboard: React.FC<DashboardProps> = ({ orders, loading }) => {
 
                     <td className="px-6 py-4 font-mono text-slate-600 text-xs">{order.posting_number}</td>
                     <td className="px-6 py-4">
-                        <div className="space-y-3">
-                        {order.products.map((p, idx) => (
+                        <div className="space-y-4">
+                        {order.products.map((p, idx) => {
+                            // Logic to determine which image to show: Custom Library > API Image
+                            const finalImage = getProductImage(p.sku, p.primary_image);
+                            
+                            return (
                             <div key={idx} className="flex gap-4 border-b border-slate-100 last:border-0 pb-3 last:pb-0 items-start">
-                                {/* Product Image */}
-                                <div className="w-14 h-14 shrink-0 bg-slate-100 rounded-lg border border-slate-200 overflow-hidden flex items-center justify-center">
-                                    {p.primary_image ? (
-                                        <img src={p.primary_image} alt={p.name} className="w-full h-full object-cover" />
+                                {/* Product Image - Click to Enlarge */}
+                                <div 
+                                    className="w-16 h-16 shrink-0 bg-slate-100 rounded-lg border border-slate-200 overflow-hidden flex items-center justify-center cursor-zoom-in group relative"
+                                    onClick={() => finalImage && setEnlargedImage({ url: finalImage, title: p.name })}
+                                >
+                                    {finalImage ? (
+                                        <>
+                                          <img src={finalImage} alt={p.name} className="w-full h-full object-contain" />
+                                          <div className="absolute inset-0 bg-black/10 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
+                                             <Eye size={16} className="text-white drop-shadow-md"/>
+                                          </div>
+                                        </>
                                     ) : (
                                         <ImageIcon size={20} className="text-slate-300" />
                                     )}
                                 </div>
-                                {/* Product Details */}
-                                <div className="flex flex-col gap-1.5 flex-1 min-w-0">
-                                    <span className="text-slate-800 font-semibold text-sm leading-tight block truncate" title={p.name}>{p.name}</span>
-                                    <div className="flex flex-wrap gap-2 text-[10px] font-mono">
-                                        <span className="bg-slate-100 text-slate-600 px-1.5 py-0.5 rounded border border-slate-200 whitespace-nowrap">
-                                            货号: <span className="font-bold text-slate-800">{p.offer_id}</span>
-                                        </span>
-                                        <span className="bg-slate-100 text-slate-600 px-1.5 py-0.5 rounded border border-slate-200 whitespace-nowrap">
-                                            SKU: <span className="font-bold text-slate-800">{p.sku}</span>
-                                        </span>
+                                {/* Product Details - Standard Visibility */}
+                                <div className="flex flex-col gap-2 flex-1 min-w-0">
+                                    <span className="text-slate-800 font-bold text-sm leading-normal whitespace-pre-wrap break-words">{p.name}</span>
+                                    
+                                    <div className="flex flex-col gap-1.5 mt-1 bg-slate-50/80 p-2 rounded-md border border-slate-100">
+                                        <div className="flex items-center gap-4 text-xs">
+                                            <span className="text-slate-500">
+                                                SKU: <span className="font-mono text-slate-700">{p.sku}</span>
+                                            </span>
+                                            <span className="text-slate-500">
+                                                数量: <span className="font-bold text-slate-900 bg-yellow-100 px-1.5 rounded">{p.quantity}</span>
+                                            </span>
+                                             <span className="text-slate-500">
+                                                OfferID: <span className="font-mono text-slate-700">{p.offer_id}</span>
+                                            </span>
+                                        </div>
                                     </div>
                                 </div>
                             </div>
-                        ))}
+                        )})}
                         </div>
                     </td>
                     <td className="px-6 py-4 font-bold text-slate-800">¥ {price.toLocaleString()}</td>
                     <td className="px-6 py-4 text-right">
                         <div className="flex gap-2 justify-end">
-                             <button onClick={() => handlePrintLabels([order.posting_number])} className="text-blue-600 hover:bg-blue-50 p-2 rounded-lg" title="打印预览"><Printer size={16} /></button>
+                             <button onClick={() => handleFetchLabels([order.posting_number], 'print')} className="text-blue-600 hover:bg-blue-50 p-2 rounded-lg" title="打印预览"><Printer size={16} /></button>
                              <button onClick={() => togglePackedStatus([order.posting_number], !isPacked)} className={`p-2 rounded-lg ${isPacked ? 'text-slate-400' : 'text-green-600 hover:bg-green-50'}`} title={isPacked ? "撤销打包" : "标记打包"}><CheckCircle size={16} /></button>
                         </div>
                     </td>
@@ -493,25 +547,42 @@ const Dashboard: React.FC<DashboardProps> = ({ orders, loading }) => {
               </div>
 
               {smartGroups.length > 0 ? (
-                  smartGroups.map((group, index) => (
+                  smartGroups.map((group, index) => {
+                    const finalImage = getProductImage(group.product.sku, group.product.primary_image);
+                    
+                    return (
                     <div key={group.product.offer_id + index} className="bg-white rounded-xl shadow-sm border border-slate-200 p-6 hover:border-blue-300 transition-all">
                         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-                            <div className="flex items-center gap-4 flex-1">
+                            <div className="flex items-start gap-6 flex-1">
                                 {/* Product Image in Group */}
-                                <div className="w-16 h-16 shrink-0 bg-slate-100 rounded-lg border border-slate-200 overflow-hidden flex items-center justify-center">
-                                    {group.product.primary_image ? (
-                                        <img src={group.product.primary_image} alt={group.product.name} className="w-full h-full object-cover" />
+                                <div 
+                                    className="w-24 h-24 shrink-0 bg-slate-100 rounded-lg border border-slate-200 overflow-hidden flex items-center justify-center cursor-zoom-in group relative"
+                                    onClick={() => finalImage && setEnlargedImage({ url: finalImage, title: group.product.name })}
+                                >
+                                    {finalImage ? (
+                                        <>
+                                            <img src={finalImage} alt={group.product.name} className="w-full h-full object-contain" />
+                                            <div className="absolute inset-0 bg-black/10 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
+                                                <Eye size={24} className="text-white drop-shadow-md"/>
+                                            </div>
+                                        </>
                                     ) : (
-                                        <ImageIcon size={24} className="text-slate-300" />
+                                        <ImageIcon size={32} className="text-slate-300" />
                                     )}
                                 </div>
-                                <div>
-                                    <h4 className="font-bold text-slate-800 text-lg mb-2">{group.product.name}</h4>
-                                    <div className="flex flex-wrap gap-3 text-xs text-slate-600 mb-3 uppercase tracking-wide">
-                                        <span className="bg-slate-100 px-2 py-1 rounded border border-slate-200">货号: <span className="font-bold font-mono">{group.product.offer_id}</span></span>
-                                        <span className="bg-slate-100 px-2 py-1 rounded border border-slate-200">SKU: <span className="font-bold font-mono">{group.product.sku}</span></span>
+                                <div className="flex-1">
+                                    <h4 className="font-bold text-slate-800 text-lg mb-2 leading-tight">{group.product.name}</h4>
+                                    
+                                    <div className="flex flex-col gap-2 mt-2 bg-slate-50 p-3 rounded-lg border border-slate-100">
+                                        <div className="flex flex-wrap gap-3 text-xs text-slate-600 uppercase tracking-wide">
+                                            <span className="bg-white px-2 py-1 rounded border border-slate-200">SKU: <span className="font-bold font-mono">{group.product.sku}</span></span>
+                                            <span className="bg-white px-2 py-1 rounded border border-slate-200">OfferID: <span className="font-bold font-mono">{group.product.offer_id}</span></span>
+                                        </div>
                                     </div>
-                                    <span className="bg-blue-50 text-blue-700 px-2.5 py-1 rounded font-bold text-xs">共 {group.orders.length} 单待处理</span>
+
+                                    <div className="mt-3">
+                                        <span className="bg-blue-50 text-blue-700 px-2.5 py-1 rounded font-bold text-xs">共 {group.orders.length} 单待处理</span>
+                                    </div>
                                 </div>
                             </div>
                             <div className="flex items-center gap-3 shrink-0 flex-wrap justify-end">
@@ -528,7 +599,7 @@ const Dashboard: React.FC<DashboardProps> = ({ orders, loading }) => {
                                     <CheckCircle size={14} /> 全部标记打包
                                 </button>
                                 <button 
-                                    onClick={() => handlePrintLabels(group.orders.map(o => o.posting_number))}
+                                    onClick={() => handleFetchLabels(group.orders.map(o => o.posting_number), 'print')}
                                     disabled={downloading}
                                     className="flex items-center gap-2 px-3 py-2 bg-white border border-slate-300 hover:border-blue-600 hover:text-blue-600 text-slate-700 rounded-lg font-bold text-xs"
                                 >
@@ -538,7 +609,7 @@ const Dashboard: React.FC<DashboardProps> = ({ orders, loading }) => {
                             </div>
                         </div>
                     </div>
-                  ))
+                  )})
               ) : (
                 <div className="bg-white rounded-xl p-12 text-center border-2 border-dashed border-slate-200 text-slate-400">
                     <Package size={48} className="mx-auto mb-4 opacity-20"/>
@@ -549,6 +620,27 @@ const Dashboard: React.FC<DashboardProps> = ({ orders, loading }) => {
         )}
       </div>
 
+      {/* Lightbox Modal for Images */}
+      {enlargedImage && (
+        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/90 backdrop-blur-sm p-4" onClick={() => setEnlargedImage(null)}>
+            <div className="relative max-w-5xl max-h-[90vh] w-full h-full flex flex-col items-center justify-center">
+                <button 
+                    onClick={() => setEnlargedImage(null)}
+                    className="absolute top-4 right-4 bg-white/10 hover:bg-white/30 text-white p-2 rounded-full backdrop-blur-md transition-colors"
+                >
+                    <X size={32}/>
+                </button>
+                <img 
+                    src={enlargedImage.url} 
+                    alt="Full View" 
+                    className="max-w-full max-h-[85vh] object-contain rounded-lg shadow-2xl mb-4"
+                    onClick={(e) => e.stopPropagation()} 
+                />
+                <p className="text-white text-lg font-bold text-center bg-black/50 px-4 py-2 rounded-full">{enlargedImage.title}</p>
+            </div>
+        </div>
+      )}
+
       {/* Print Preview Modal */}
       {previewBlobUrl && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm">
@@ -556,7 +648,7 @@ const Dashboard: React.FC<DashboardProps> = ({ orders, loading }) => {
               <div className="flex items-center justify-between px-6 py-4 border-b border-slate-100 bg-slate-50">
                   <div className="flex items-center gap-3">
                       <div className="bg-blue-600 p-2 rounded-lg text-white"><Eye size={20}/></div>
-                      <div><h3 className="font-bold text-slate-800">面单打印预览</h3><p className="text-xs text-slate-500">点击“确认打印”直接调用系统打印机</p></div>
+                      <div><h3 className="font-bold text-slate-800">面单打印预览</h3><p className="text-xs text-slate-500">确认信息无误后，可下载PDF存档或直接打印</p></div>
                   </div>
                   <button onClick={() => setPreviewBlobUrl(null)} className="p-2 hover:bg-slate-200 rounded-full"><X size={20}/></button>
               </div>
@@ -565,6 +657,12 @@ const Dashboard: React.FC<DashboardProps> = ({ orders, loading }) => {
               </div>
               <div className="px-6 py-4 border-t border-slate-100 bg-white flex justify-end gap-3">
                   <button onClick={() => setPreviewBlobUrl(null)} className="px-6 py-2.5 text-sm font-bold text-slate-600 hover:bg-slate-100 rounded-xl">取消</button>
+                  <button 
+                    onClick={() => triggerDownload(previewBlobUrl, `Ozon_Labels_${new Date().toISOString().slice(0,10)}.pdf`)}
+                    className="px-6 py-2.5 text-sm font-bold text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-xl flex items-center gap-2"
+                  >
+                    <Download size={18} /> 下载 PDF
+                  </button>
                   <button onClick={performActualPrint} className="px-8 py-2.5 text-sm font-bold bg-blue-600 text-white hover:bg-blue-700 rounded-xl shadow-md flex items-center gap-2"><Printer size={18}/>确认打印</button>
               </div>
            </div>

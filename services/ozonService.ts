@@ -168,6 +168,25 @@ export const fetchOrders = async (credentials: OzonCredentials, days: number = 1
 };
 
 export const fetchPackageLabel = async (credentials: OzonCredentials, postingNumbers: string[]): Promise<Blob> => {
+    // 1. Sanitize input to avoid INVALID_ARGUMENT (ensure all are strings and not empty)
+    const cleanPostingNumbers = postingNumbers
+        .map(id => String(id).trim())
+        .filter(id => id.length > 0);
+
+    if (cleanPostingNumbers.length === 0) {
+        throw new Error("No valid posting numbers provided for label generation.");
+    }
+
+    // 2. Detect Mock Data to avoid sending garbage to real API
+    // Mock IDs typically start with '055' in our generator
+    const isMock = cleanPostingNumbers.some(id => id.startsWith('055-') || (id.startsWith('055') && id.includes('-')));
+    
+    if (isMock) {
+        console.warn("Mock Data detected, returning placeholder PDF.");
+        const mockContent = `[DEMO PDF]\nThis is a generated placeholder because these are mock orders.\n\nOrder IDs:\n${cleanPostingNumbers.join('\n')}`;
+        return new Blob([mockContent], { type: 'text/plain' });
+    }
+
     try {
         const response = await fetch(`${BASE_URL}/v2/posting/fbs/package-label`, {
             method: 'POST',
@@ -175,18 +194,54 @@ export const fetchPackageLabel = async (credentials: OzonCredentials, postingNum
                 'Client-Id': credentials.clientId,
                 'Api-Key': credentials.apiKey,
                 'Content-Type': 'application/json',
+                'Accept': 'application/pdf, application/json'
             },
-            body: JSON.stringify({ posting_number: postingNumbers }),
+            body: JSON.stringify({ posting_number: cleanPostingNumbers }),
         });
 
+        const contentType = response.headers.get("content-type");
+
         if (!response.ok) {
-            throw new Error(`Failed to fetch labels: ${response.statusText}`);
+            let errorMsg = `HTTP Error ${response.status}`;
+            
+            // Try to parse detailed JSON error from Ozon
+            if (contentType && contentType.includes("application/json")) {
+                try {
+                    const errorJson = await response.json();
+                    console.error("Ozon Label API Error details:", errorJson); 
+                    
+                    // Handle various Ozon error formats
+                    // Format A: { error: { code: "...", message: "...", details: [...] } }
+                    // Format B: { code: "...", message: "...", details: [...] }
+                    const mainError = errorJson.error || errorJson;
+                    const code = mainError.code || '';
+                    const message = mainError.message || JSON.stringify(mainError);
+                    const details = mainError.details ? JSON.stringify(mainError.details) : '';
+
+                    if (code || message) {
+                        errorMsg = `Ozon API Error (${code}): ${message} ${details}`;
+                    } else {
+                        errorMsg = JSON.stringify(errorJson);
+                    }
+                } catch (e) {
+                    // Ignore parse error
+                }
+            } else {
+                // Try reading text error
+                try {
+                   const text = await response.text();
+                   if (text) errorMsg = `API Error: ${text}`;
+                } catch (e) {}
+            }
+            throw new Error(errorMsg);
         }
 
-        return await response.blob();
+        // Use arrayBuffer instead of blob() directly to ensure we get a clean binary stream for PDFs
+        const arrayBuffer = await response.arrayBuffer();
+        return new Blob([arrayBuffer], { type: 'application/pdf' });
     } catch (error) {
-        console.warn("Falling back to mock label due to error:", error);
-        const mockContent = `Mock Label PDF for Orders:\n${postingNumbers.join('\n')}\n\n(Real API access required for actual PDF)`;
-        return new Blob([mockContent], { type: 'text/plain' });
+        console.error("fetchPackageLabel failed:", error);
+        // Throwing error allows the UI to display the specific message
+        throw error;
     }
 };
